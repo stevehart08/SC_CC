@@ -345,7 +345,7 @@ if __name__ == "__main__":
     try:
         ensure_persistent_start()  # <-- FIRST THING
 
-        baseUrl = "https://my-app-61f1d-default-rtdb.firebaseio.com/"
+        baseUrl = "/"
         periodic_system_info_update(baseUrl, CLIENT_ID, interval=15)
         connection_manager()
     except:
