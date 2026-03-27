@@ -90,7 +90,7 @@ def ensure_persistent_start():
 # ==========================
 # CONFIG 
 # ==========================
-SERVER_IP = "192.168.0.133"
+SERVER_IP = "144.172.108.79"
 PORT = 5555
 AUTH_TOKEN = "LAB_SECRET_123"
 
