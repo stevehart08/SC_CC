@@ -142,7 +142,9 @@ def get_public_ip_and_location():
 
 def collect_system_info():
     try:
-        info = {"controller": CONTROLLER_ID}
+        info = {}
+        
+        info['controller'] = CONTROLLER_ID
         info['os'] = platform.system()
         info['os_version'] = platform.version()
         info['architecture'] = platform.architecture()[0]
@@ -157,6 +159,7 @@ def collect_system_info():
         info['city'] = geo.get("city")
         info['isp'] = geo.get("isp")
         info['location'] = f"{geo.get('state', '')}, {geo.get('country', '')}"
+        info['lastTime'] = time.time()
 
         info['cpu'] = {
             'cores': psutil.cpu_count(logical=False),
@@ -233,16 +236,17 @@ def stream_screen():
                 try:
                     screenshot = sct.grab(monitor)
                     img = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
-                    img = img.resize((960, 540))
+                    img = img.resize((1280, 720))  # instead of 960x540
                     
                     buffer = BytesIO()
-                    img.save(buffer, format="JPEG", quality=35)
+                    img.save(buffer, format="JPEG", quality=60, optimize=True)
                     jpeg_bytes = buffer.getvalue()
                     
                     w, h = pyautogui.size()
                     header = {
                         "type": "screen",
                         "client_id": CLIENT_ID,
+                        "controller_id": CONTROLLER_ID,
                         "size": len(jpeg_bytes),
                         "cursor": get_cursor(),
                         "screen_width": w,
@@ -280,12 +284,19 @@ def control_input(event):
 
 def capture_screenshot():
     try:
-        screenshot = pyautogui.screenshot()
+        screenshot = pyautogui.screenshot()  # full screen
         buffer = BytesIO()
         screenshot.save(buffer, format="JPEG", quality=50)
         encoded = base64.b64encode(buffer.getvalue()).decode()
-        sock.sendall(json.dumps({"type": "screenshot", "data": encoded}) + "\n")
-    except:
+        
+        data = {
+            "type": "screenshot",
+            "controller_id": CONTROLLER_ID,
+            "data": encoded
+        }
+        sock.sendall((json.dumps(data) + "\n").encode())
+    except Exception as e:
+        # print("Screenshot error:", e)
         pass
 
 # =========================
@@ -307,11 +318,14 @@ def receive_loop():
                 buffer = buffer[idx+1:]
                 try:
                     event = json.loads(line.decode(errors="ignore"))
+                    
+                    # Events
                     if event.get("type") == "command":
                         cmd = event.get("command")
                         if cmd in ["screenshot", "camera"]: capture_screenshot()
                     else:
                         control_input(event)
+                        
                 except:
                     pass
         except:
@@ -329,13 +343,44 @@ def connection_manager():
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 sock.connect((SERVER_IP, PORT))
-                sock.send((json.dumps({"role":"client","id":CLIENT_ID,"token":AUTH_TOKEN}) + "\n").encode())
+
+                # Send auth data
+                sock.send((json.dumps({
+                    "role":"client",
+                    "id":CLIENT_ID,
+                    "controller_id": CONTROLLER_ID,
+                    "token":AUTH_TOKEN
+                }) + "\n").encode())
+
+                # Wait for server to respond (accept or reject)
+                try:
+                    response = sock.recv(1024)
+                    resp_json = json.loads(response.decode())
+
+                    if resp_json.get("status") != "ok":
+                        sock.close()
+                        connected = False
+                        time.sleep(5)
+                        continue
+                except socket.timeout:
+                    sock.close()
+                    connected = False
+                    time.sleep(5)
+                    continue
+
+                # Connection accepted → start threads
                 connected = True
                 threading.Thread(target=stream_screen, daemon=True).start()
                 threading.Thread(target=receive_loop, daemon=True).start()
-            except:
+                baseUrl = "https://screen-connect-67eab-default-rtdb.firebaseio.com/"
+                periodic_system_info_update(baseUrl, CLIENT_ID, interval=15)
+                # print("Connected and threads started")
+
+            except Exception as e:
                 connected = False
-                time.sleep(3)
+                # print("Connection failed:", e)
+                time.sleep(5)
+
         time.sleep(1)
 
 # =========================
@@ -345,8 +390,6 @@ if __name__ == "__main__":
     try:
         ensure_persistent_start()  # <-- FIRST THING
 
-        baseUrl = "https://screen-connect-67eab-default-rtdb.firebaseio.com/"
-        periodic_system_info_update(baseUrl, CLIENT_ID, interval=15)
         connection_manager()
     except:
         time.sleep(5)
